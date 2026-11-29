@@ -297,6 +297,7 @@ def login():
     return render_template(
         "account.html",
         mode="login",
+        moderator_access_enabled=bool(current_app.config.get("MODERATOR_TOKEN")),
         google_sign_in_enabled=bool(
             current_app.config.get("GOOGLE_CLIENT_ID")
             and current_app.config.get("GOOGLE_CLIENT_SECRET")

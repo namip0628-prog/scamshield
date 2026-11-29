@@ -44,6 +44,13 @@ def test_home_page_renders(client):
     assert b"Check for scams" in response.data
 
 
+def test_account_login_page_includes_moderator_sign_in(client):
+    response = client.get("/account/login")
+    assert response.status_code == 200
+    assert b'action="/moderator/login"' in response.data
+    assert b'name="token"' in response.data
+
+
 def test_analyzer_rejects_empty_or_oversized_text(client):
     assert client.post("/", data={"text": " "}).status_code == 200
     response = client.post("/", data={"text": "x" * 2001})

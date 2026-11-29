@@ -39,5 +39,19 @@
       New to ScamShield? <a href="{{ url_for('main.register') }}">Create an account</a>.
     {% endif %}
   </p>
+  {% if mode == "login" %}
+    <div class="auth-divider"><span>Moderator access</span></div>
+    {% if moderator_access_enabled %}
+      <p class="form-help">Use your moderator token to review community reports.</p>
+      <form method="post" action="{{ url_for('main.moderator_login') }}" class="stack-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="moderator-token">Moderator token</label>
+        <input type="password" name="token" id="moderator-token" autocomplete="current-password" required>
+        <button class="button button-secondary" type="submit">Moderator sign in</button>
+      </form>
+    {% else %}
+      <p class="form-help">Moderator sign-in is not configured in this environment.</p>
+    {% endif %}
+  {% endif %}
 </section>
 {% endblock %}
