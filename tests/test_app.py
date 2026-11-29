@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -34,7 +35,7 @@ def client(app):
 
 @pytest.fixture(autouse=True)
 def disable_optional_model_by_default(monkeypatch):
-    monkeypatch.setattr("scamshield.analysis.predict_scam", lambda _text: None)
+    monkeypatch.setattr("scamshield.analysis.predict_scam_strength", lambda _text: None)
 
 
 def test_home_page_renders(client):
@@ -82,17 +83,52 @@ def test_analyzer_does_not_flag_benign_urgency_alone(client):
 
 
 def test_missing_ml_artifact_is_reported_as_rules_only(client, monkeypatch):
-    monkeypatch.setattr("scamshield.analysis.predict_scam", lambda _text: None)
+    monkeypatch.setattr("scamshield.analysis.predict_scam_strength", lambda _text: None)
     response = client.post("/", data={"text": "Your parcel arrives tomorrow."})
-    assert b"No trained ML model is deployed yet." in response.data
+    assert b"not a probability" in response.data
 
 
-def test_ml_scam_signal_can_raise_result_to_suspicious_only(client, monkeypatch):
-    monkeypatch.setattr("scamshield.analysis.predict_scam", lambda _text: True)
+def test_ml_signal_score_varies_and_never_alone_labels_a_message_scam(client, monkeypatch):
+    monkeypatch.setattr("scamshield.analysis.predict_scam_strength", lambda _text: 0.80)
     response = client.post("/", data={"text": "Your parcel arrives tomorrow."})
     assert b"Suspicious" in response.data
-    assert b">30<" in response.data
-    assert b"trained text model found patterns" in response.data
+    assert b">33<" in response.data
+    assert b"text model gives some weight" in response.data
+
+
+def test_result_shows_score_breakdown_and_copy_summary_excludes_message(client):
+    private_text = "private-example-check-text"
+    response = client.post("/", data={"text": private_text})
+    assert response.status_code == 200
+    assert b"Score breakdown" in response.data
+    assert b"Warning rules" in response.data
+    assert b"Text model" in response.data
+    assert b"Community reports" in response.data
+    assert b"Copy assessment summary" in response.data
+    summary = re.search(
+        r'<div id="copy-result-text"[^>]*>(.*?)</div>',
+        response.get_data(as_text=True),
+        re.DOTALL,
+    )
+    assert summary is not None
+    assert private_text not in summary.group(1)
+    assert b"original message is not included" in response.data
+
+
+def test_maximum_ml_strength_still_caps_label_at_suspicious(client, monkeypatch):
+    monkeypatch.setattr("scamshield.analysis.predict_scam_strength", lambda _text: 1.0)
+    response = client.post("/", data={"text": "Your parcel arrives tomorrow."})
+    assert b"<h2>Suspicious</h2>" in response.data
+    assert b">55<" in response.data
+
+
+def test_model_score_contribution_increases_with_model_strength():
+    from scamshield.analysis import _model_risk_score
+
+    assert _model_risk_score(None) == 0
+    assert _model_risk_score(0.55) == 6
+    assert _model_risk_score(0.80) == 33
+    assert _model_risk_score(1.0) == 55
 
 
 def test_bare_url_gets_link_warning_and_report_match(app, client):
@@ -142,6 +178,25 @@ def test_analysis_result_can_be_submitted_for_moderation(client, app):
         assert report.status == "pending"
         assert report.kind == "sms"
 
+
+def test_report_saves_contact_channel_and_context(client, app):
+    response = client.post(
+        "/report",
+        data={
+            "kind": "sms",
+            "value": "Suspicious message",
+            "category": "fake_kyc",
+            "contact_channel": "social_media",
+            "details": "They asked me to update account details.",
+        },
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        report = ScamReport.query.one()
+        assert report.contact_channel == "social_media"
+        assert report.details == "They asked me to update account details."
+
+
 def test_pending_report_does_not_affect_analysis(client, app):
     client.post(
         "/report",
@@ -179,12 +234,78 @@ def test_verified_report_matches_upi_case_insensitively(client, app):
 
     response = client.post("/", data={"text": "fraud@upi"})
     assert b"community-verified report" in response.data
-    assert b">100<" in response.data
+    assert b">50<" in response.data
+    assert b">100<" not in response.data
+
+
+def test_repeated_verified_reports_raise_indicator_score_without_reaching_100(
+    app, client
+):
+    with app.app_context():
+        db.session.add(
+            Indicator(kind="upi_id", value="frequently-reported@upi", report_count=4)
+        )
+        db.session.commit()
+
+    response = client.post("/", data={"text": "frequently-reported@upi"})
+    assert b">65<" in response.data
+    assert b">100<" not in response.data
+
+
+def test_multiple_rule_signals_are_capped_below_100(client):
+    response = client.post(
+        "/",
+        data={
+            "text": (
+                "URGENT: Your account will be blocked today. Share your OTP, "
+                "approve this UPI collect request, pay a fee to claim your refund, "
+                "and install AnyDesk."
+            )
+        },
+    )
+    assert response.status_code == 200
+    assert b">95<" in response.data
+    assert b">100<" not in response.data
 
 
 def test_moderator_routes_require_login_and_csrf_protection(client):
     assert client.get("/moderator").status_code == 403
     assert client.post("/moderator/reports/1/verify").status_code == 403
+
+
+def test_moderator_can_filter_reports_by_text_status_kind_and_category(client, app):
+    with app.app_context():
+        db.session.add_all(
+            [
+                ScamReport(
+                    kind="sms",
+                    value="KYC warning message",
+                    category="fake_kyc",
+                    status="pending",
+                ),
+                ScamReport(
+                    kind="url",
+                    value="KYC landing page",
+                    category="fake_kyc",
+                    status="verified",
+                ),
+                ScamReport(
+                    kind="sms",
+                    value="Collect payment request",
+                    category="upi_collect",
+                    status="pending",
+                ),
+            ]
+        )
+        db.session.commit()
+    client.post("/moderator/login", data={"token": "test-moderator-token"})
+    response = client.get(
+        "/moderator?q=KYC&status=pending&kind=sms&category=fake_kyc"
+    )
+    assert response.status_code == 200
+    assert b"KYC warning message" in response.data
+    assert b"KYC landing page" not in response.data
+    assert b"Collect payment request" not in response.data
 
 
 def test_dashboard_counts_only_verified_reports(client, app):
@@ -204,6 +325,39 @@ def test_dashboard_counts_only_verified_reports(client, app):
     response = client.get("/dashboard")
     assert b"1" in response.data
     assert b"Fake KYC" in response.data
+
+
+def test_dashboard_shows_volume_and_period_comparisons(client, app):
+    now = datetime.now(timezone.utc)
+    with app.app_context():
+        db.session.add_all(
+            [
+                ScamReport(
+                    kind="sms",
+                    value="recent report",
+                    category="fake_kyc",
+                    status="verified",
+                    created_at=now - timedelta(days=2),
+                    reviewed_at=now - timedelta(days=1),
+                ),
+                ScamReport(
+                    kind="sms",
+                    value="previous report",
+                    category="upi_collect",
+                    status="verified",
+                    created_at=now - timedelta(days=9),
+                    reviewed_at=now - timedelta(days=8),
+                ),
+            ]
+        )
+        db.session.commit()
+    response = client.get("/dashboard?period=7")
+    assert response.status_code == 200
+    assert b"Verified reports over time" in response.data
+    assert b"Current window vs previous window" in response.data
+    assert b"Last 7 days compared with the previous 7 days" in response.data
+    assert b"Fake KYC" in response.data
+    assert b"UPI collect request" in response.data
 
 
 def test_email_account_can_sign_in_from_another_client_and_see_own_reports(app):
@@ -569,4 +723,4 @@ def test_startup_adds_new_columns_without_losing_existing_accounts(tmp_path):
         report_columns = {
             column["name"] for column in inspect(db.engine).get_columns("scam_report")
         }
-        assert {"review_note", "reviewed_at"} <= report_columns
+        assert {"review_note", "reviewed_at", "contact_channel"} <= report_columns

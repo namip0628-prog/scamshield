@@ -19,6 +19,7 @@
     <div class="moderation-meta">
       <span class="type-chip">{{ item.kind|replace('_', ' ') }}</span>
       <span class="type-chip">{{ categories.get(item.category, "Other") }}</span>
+      <span class="type-chip">{{ contact_channels.get(item.contact_channel, "Other / not sure") }}</span>
       <span class="status status-{{ item.status }}">{{ item.status }}</span>
       <time>{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</time>
     </div>

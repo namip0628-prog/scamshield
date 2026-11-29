@@ -3,7 +3,6 @@ import re
 import secrets
 import smtplib
 from email.message import EmailMessage
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -21,7 +20,7 @@ from flask import (
 from authlib.integrations.base_client.errors import OAuthError
 from flask_login import current_user, login_required, login_user, logout_user
 from joserfc.errors import JoseError
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .analysis import analyze_text, normalize_value
@@ -36,6 +35,14 @@ _REPORT_CATEGORIES = {
     "bill_threat": "Bill-disconnection threat",
     "fake_refund": "Fake refund or reward",
     "other": "Other",
+}
+_CONTACT_CHANNELS = {
+    "sms": "SMS or text message",
+    "phone_call": "Phone call",
+    "website": "Website or link",
+    "app": "App or messaging platform",
+    "social_media": "Social media",
+    "other": "Other / not sure",
 }
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -65,6 +72,7 @@ def report():
         kind = request.form.get("kind", "")
         value = request.form.get("value", "").strip()
         category = request.form.get("category", "")
+        contact_channel = request.form.get("contact_channel", "other")
         details = request.form.get("details", "").strip()
         errors = []
         if kind not in _REPORT_KINDS:
@@ -73,12 +81,23 @@ def report():
             errors.append("Enter a value between 1 and 2,000 characters.")
         if category not in _REPORT_CATEGORIES:
             errors.append("Choose a scam category.")
+        if contact_channel not in _CONTACT_CHANNELS:
+            errors.append("Choose how the suspicious contact reached you.")
         if len(details) > 500:
             errors.append("Keep additional details to 500 characters or fewer.")
         if errors:
             for error in errors:
                 flash(error, "error")
-            return render_template("report.html", categories=_REPORT_CATEGORIES)
+            return render_template(
+                "report.html",
+                categories=_REPORT_CATEGORIES,
+                contact_channels=_CONTACT_CHANNELS,
+                selected_kind=kind,
+                selected_category=category,
+                contact_channel=contact_channel,
+                value=value,
+                details=details,
+            )
 
         normalized_value = normalize_value(kind, value)
         recent_reports = (
@@ -102,6 +121,7 @@ def report():
                 kind=kind,
                 value=value,
                 category=category,
+                contact_channel=contact_channel,
                 details=details,
                 reporters=[current_user] if current_user.is_authenticated else [],
             )
@@ -112,8 +132,12 @@ def report():
     return render_template(
         "report.html",
         categories=_REPORT_CATEGORIES,
+        contact_channels=_CONTACT_CHANNELS,
         selected_kind="",
+        selected_category="",
+        contact_channel="other",
         value="",
+        details="",
     )
 
 
@@ -122,28 +146,75 @@ def dashboard():
     period = request.args.get("period", "all")
     if period not in {"7", "30", "90", "all"}:
         period = "all"
-    report_query = ScamReport.query.filter_by(status="verified")
-    if period != "all":
-        cutoff = datetime.now(timezone.utc) - timedelta(days=int(period))
-        report_query = report_query.filter(
-            ScamReport.created_at >= cutoff
+    now = datetime.now(timezone.utc)
+    comparison_days = 30 if period == "all" else int(period)
+    trend_start = now - timedelta(days=comparison_days)
+    comparison_start = trend_start - timedelta(days=comparison_days)
+
+    def verified_category_counts(start=None, end=None):
+        query = ScamReport.query.filter_by(status="verified")
+        if start is not None:
+            query = query.filter(ScamReport.created_at >= start)
+        if end is not None:
+            query = query.filter(ScamReport.created_at < end)
+        return dict(
+            query.with_entities(ScamReport.category, func.count(ScamReport.id))
+            .group_by(ScamReport.category)
+            .all()
         )
-    verified_reports = (
-        report_query
-        .with_entities(ScamReport.category, func.count(ScamReport.id))
-        .group_by(ScamReport.category)
+
+    current_category_counts = verified_category_counts(
+        None if period == "all" else trend_start
+    )
+    comparison_current_counts = verified_category_counts(trend_start, now)
+    comparison_previous_counts = verified_category_counts(comparison_start, trend_start)
+    categories = sorted(
+        set(comparison_current_counts) | set(comparison_previous_counts)
+    )
+    category_comparisons = [
+        {
+            "name": _REPORT_CATEGORIES.get(category, "Other"),
+            "current": comparison_current_counts.get(category, 0),
+            "previous": comparison_previous_counts.get(category, 0),
+            "change": comparison_current_counts.get(category, 0)
+            - comparison_previous_counts.get(category, 0),
+        }
+        for category in categories
+    ]
+    verified_total = sum(current_category_counts.values())
+
+    trend_reports = (
+        ScamReport.query.filter(
+            ScamReport.status == "verified",
+            ScamReport.created_at >= trend_start,
+            ScamReport.created_at < now,
+        )
+        .with_entities(func.date(ScamReport.created_at), func.count(ScamReport.id))
+        .group_by(func.date(ScamReport.created_at))
+        .order_by(func.date(ScamReport.created_at))
         .all()
     )
-    category_counts = Counter(
-        {_REPORT_CATEGORIES.get(category, "Other"): count for category, count in verified_reports}
-    )
+    trend_labels = [str(day) for day, _count in trend_reports]
+    trend_counts = [count for _day, count in trend_reports]
+    comparison_total = sum(comparison_current_counts.values())
+    previous_total = sum(comparison_previous_counts.values())
     return render_template(
         "dashboard.html",
-        categories=list(category_counts.keys()),
-        counts=list(category_counts.values()),
-        total=sum(category_counts.values()),
+        categories=[
+            _REPORT_CATEGORIES.get(category, "Other")
+            for category in current_category_counts
+        ],
+        counts=list(current_category_counts.values()),
+        total=verified_total,
         indicators=Indicator.query.count(),
         period=period,
+        comparison_days=comparison_days,
+        comparison_total=comparison_total,
+        previous_total=previous_total,
+        comparison_change=comparison_total - previous_total,
+        category_comparisons=category_comparisons,
+        trend_labels=trend_labels,
+        trend_counts=trend_counts,
         updated_at=(
             db.session.query(func.max(ScamReport.reviewed_at))
             .filter_by(status="verified")
@@ -411,7 +482,12 @@ def my_reports():
         .limit(100)
         .all()
     )
-    return render_template("my_reports.html", reports=reports, categories=_REPORT_CATEGORIES)
+    return render_template(
+        "my_reports.html",
+        reports=reports,
+        categories=_REPORT_CATEGORIES,
+        contact_channels=_CONTACT_CHANNELS,
+    )
 
 
 @main.route("/moderator/login", methods=["GET", "POST"])
@@ -438,8 +514,52 @@ def moderator_logout():
 @main.route("/moderator")
 def moderator():
     _require_moderator()
-    reports = ScamReport.query.order_by(ScamReport.created_at.desc()).limit(100).all()
-    return render_template("moderator.html", reports=reports, categories=_REPORT_CATEGORIES)
+    search = request.args.get("q", "").strip()
+    status = request.args.get("status", "").strip()
+    kind = request.args.get("kind", "").strip()
+    category = request.args.get("category", "").strip()
+    if len(search) > 100:
+        flash("Search text must be 100 characters or fewer.", "error")
+        search = search[:100]
+    if status not in {"", "pending", "verified", "rejected"}:
+        flash("That report status filter is not supported.", "error")
+        status = ""
+    if kind not in {"", *_REPORT_KINDS}:
+        flash("That report type filter is not supported.", "error")
+        kind = ""
+    if category not in {"", *_REPORT_CATEGORIES}:
+        flash("That report category filter is not supported.", "error")
+        category = ""
+
+    query = ScamReport.query
+    if search:
+        query = query.filter(
+            or_(
+                ScamReport.value.ilike(f"%{search}%"),
+                ScamReport.details.ilike(f"%{search}%"),
+            )
+        )
+    if status:
+        query = query.filter_by(status=status)
+    if kind:
+        query = query.filter_by(kind=kind)
+    if category:
+        query = query.filter_by(category=category)
+
+    matching_reports = query.count()
+    reports = query.order_by(ScamReport.created_at.desc()).limit(100).all()
+    return render_template(
+        "moderator.html",
+        reports=reports,
+        categories=_REPORT_CATEGORIES,
+        contact_channels=_CONTACT_CHANNELS,
+        search=search,
+        selected_status=status,
+        selected_kind=kind,
+        selected_category=category,
+        matching_reports=matching_reports,
+        report_limit=100,
+    )
 
 
 @main.route("/moderator/reports/<int:report_id>/<action>", methods=["POST"])

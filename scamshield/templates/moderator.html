@@ -5,10 +5,37 @@
   <div><span class="eyebrow">MODERATOR TOOLS</span><h1>Community reports</h1><p>Review submissions before they affect scam checks.</p></div>
   <form method="post" action="{{ url_for('main.moderator_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button button-secondary" type="submit">Sign out</button></form>
 </section>
+<section class="filter-card">
+  <form method="get" class="report-filters">
+    <label for="report-search">Search message or details</label>
+    <input id="report-search" type="search" name="q" maxlength="100" value="{{ search }}" placeholder="Enter text to search">
+    <label for="report-status">Status</label>
+    <select id="report-status" name="status">
+      <option value="">All statuses</option>
+      {% for value in ("pending", "verified", "rejected") %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ value|capitalize }}</option>{% endfor %}
+    </select>
+    <label for="report-kind">Type</label>
+    <select id="report-kind" name="kind">
+      <option value="">All types</option>
+      {% for value in ("sms", "url", "phone", "upi_id") %}<option value="{{ value }}" {% if selected_kind == value %}selected{% endif %}>{{ value|replace('_', ' ')|upper }}</option>{% endfor %}
+    </select>
+    <label for="report-category">Category</label>
+    <select id="report-category" name="category">
+      <option value="">All categories</option>
+      {% for value, label in categories.items() %}<option value="{{ value }}" {% if selected_category == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button class="button button-primary" type="submit">Apply filters</button>
+    <a class="button button-secondary filter-reset" href="{{ url_for('main.moderator') }}">Clear</a>
+  </form>
+  <p class="filter-summary">
+    Showing {{ reports|length }} of {{ matching_reports }} matching reports.
+    {% if matching_reports > report_limit %}Only the newest {{ report_limit }} matches are shown.{% endif %}
+  </p>
+</section>
 <section class="report-list">
   {% for item in reports %}
   <article class="moderation-card">
-    <div class="moderation-meta"><span class="type-chip">{{ item.kind|replace('_', ' ') }}</span><span class="type-chip">{{ categories.get(item.category, "Other") }}</span><span class="status status-{{ item.status }}">{{ item.status }}</span><time>{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></div>
+    <div class="moderation-meta"><span class="type-chip">{{ item.kind|replace('_', ' ') }}</span><span class="type-chip">{{ categories.get(item.category, "Other") }}</span><span class="type-chip">{{ contact_channels.get(item.contact_channel, "Other / not sure") }}</span><span class="status status-{{ item.status }}">{{ item.status }}</span><time>{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</time></div>
     <h2>{{ item.value }}</h2>
     {% if item.details %}<p>{{ item.details }}</p>{% endif %}
     {% if item.status == "pending" %}

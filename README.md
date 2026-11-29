@@ -6,13 +6,15 @@ Reports enter the indicator database only after moderator verification.
 
 ## What it does
 
-- Analyzes up to 2,000 characters with explicit warning rules and
-  moderator-verified community indicators. A trained text classifier can be
-  added as a supplementary signal after it passes the documented validation.
+- Analyzes up to 2,000 characters using explicit warning rules,
+  moderator-verified community indicators, and a trained text classifier when
+  its artifact is available.
 - Returns a 0–100 heuristic risk score, a Scam/Suspicious/No clear warning signs
-  label, and human-readable reasons. The score is not a calibrated probability.
-- Can combine the rules with a locally trained text classifier when a validated
-  model artifact is provided. Without one, the app clearly uses rules only.
+  label, human-readable reasons, and a breakdown of rule, model, and community
+  signals. The score is not a calibrated probability.
+- Combines those signals into a heuristic score capped at 95. A model signal
+  alone can raise a result to Suspicious but cannot classify it as Scam.
+  Without a model artifact, only rules and verified indicators contribute.
 - Recognizes bare domains as links, includes testable example messages, and
   offers official cyber-fraud response guidance for high-risk results.
 - Lets users submit a flagged message to the moderator queue directly from its
@@ -21,8 +23,11 @@ Reports enter the indicator database only after moderator verification.
 - Provides moderator review and a dashboard of verified report categories.
 - Supports email/password and optional Google sign-in. Signed-in users can see
   the reports they submitted from any device; message checks are not saved.
-- Shows report status, moderator notes, duplicate-report warnings, and verified
-  report trends for selected time ranges.
+- Offers a copyable assessment summary that excludes the original checked
+  message.
+- Shows report status, moderator notes, contact context, duplicate-report
+  warnings, moderator search and filters, and verified-report trends and
+  period comparisons.
 - Offers English and Hindi scam checks, with explicit limitations and privacy
   details on the transparency page.
 - Uses SQLite for local development and PostgreSQL when `DATABASE_URL` is set.

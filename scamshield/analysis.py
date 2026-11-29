@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlparse
 
-from .ml_model import predict_scam
+from .ml_model import predict_scam_strength
 from .models import Indicator
 
 _RULES = (
@@ -116,9 +116,9 @@ _HINDI_REASON_TRANSLATIONS = {
     "The message contains a link-shortening domain that hides its destination.": "लिंक छोटा करने वाली सेवा असली वेबसाइट का पता छिपा सकती है।",
     "This rule-based score is not a probability and cannot verify who sent a message. A lack of detected warning signs does not establish that it is safe.": "यह नियम-आधारित स्कोर संभावना नहीं है और संदेश भेजने वाले की पहचान सत्यापित नहीं करता। चेतावनी न मिलना सुरक्षा का प्रमाण नहीं है।",
     "No strong scam indicators were detected. This is not a guarantee of safety.": "धोखाधड़ी के स्पष्ट संकेत नहीं मिले, लेकिन यह सुरक्षा की गारंटी नहीं है।",
-    "The trained text model found patterns resembling its scam examples. Verify independently before acting.": "प्रशिक्षित टेक्स्ट मॉडल को अपने धोखाधड़ी उदाहरणों से मिलते-जुलते संकेत मिले। कार्रवाई से पहले स्वतंत्र रूप से जांचें।",
-    "This result uses explicit rules and moderator-verified indicators. No trained ML model is deployed yet.": "यह परिणाम स्पष्ट नियमों और moderator-verified संकेतों पर आधारित है। अभी कोई प्रशिक्षित ML मॉडल उपलब्ध नहीं है।",
-    "This result combines explicit rules, moderator-verified indicators, and a trained text model. The model can be wrong and cannot verify who sent a message.": "यह परिणाम स्पष्ट नियमों, moderator-verified संकेतों और प्रशिक्षित टेक्स्ट मॉडल को मिलाता है। मॉडल गलत हो सकता है और संदेश भेजने वाले की पहचान सत्यापित नहीं करता।",
+    "The text model gives some weight to patterns associated with scam examples; this signal is not conclusive.": "टेक्स्ट मॉडल धोखाधड़ी उदाहरणों से जुड़े कुछ संकेतों को महत्व देता है; यह संकेत निर्णायक नहीं है।",
+    "This result uses a screening score, not a probability. A message without detected warning signs can still be a scam.": "यह परिणाम जांच-संकेत स्कोर है, संभावना नहीं। चेतावनी संकेत न मिलने पर भी संदेश धोखाधड़ी हो सकता है।",
+    "This score reflects the strongest warning-rule, community-report, or text-model signal. It is not a probability and cannot verify who sent a message.": "यह स्कोर चेतावनी नियम, community report या टेक्स्ट-मॉडल संकेत में सबसे मजबूत संकेत दिखाता है। यह संभावना नहीं है और संदेश भेजने वाले की पहचान सत्यापित नहीं करता।",
 }
 
 _UPI_RE = re.compile(r"(?<![\w.-])[\w.-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}")
@@ -198,12 +198,12 @@ def analyze_text(text, language="en"):
             reasons.append("The message contains a link. Verify its destination before opening it.")
             break
 
-    ml_prediction = predict_scam(normalized)
-    if ml_prediction:
-        rule_risk = max(rule_risk, 30)
+    ml_strength = predict_scam_strength(normalized)
+    ml_risk = _model_risk_score(ml_strength)
+    if ml_risk > 0:
         reasons.append(
-            "The trained text model found patterns resembling its scam examples. "
-            "Verify independently before acting."
+            "The text model gives some weight to patterns associated with scam examples; "
+            "this signal is not conclusive."
         )
 
     matches = []
@@ -232,9 +232,12 @@ def analyze_text(text, language="en"):
                     f"This {indicator.kind.replace('_', ' ')} matches a community-verified report."
                 )
 
-    score = min(100, rule_risk)
+    community_risk = None
     if matches:
-        score = 100
+        report_count = max(indicator.report_count for indicator in matches)
+        community_risk = min(75, 50 + max(0, report_count - 1) * 5)
+    rule_risk = min(95, rule_risk)
+    score = min(95, max(rule_risk, community_risk or 0, ml_risk))
     if score >= 60:
         label = "Scam"
     elif score >= 30:
@@ -248,25 +251,44 @@ def analyze_text(text, language="en"):
         )
     if language == "hi":
         reasons = [_HINDI_REASON_TRANSLATIONS.get(reason, reason) for reason in reasons]
-    if ml_prediction is None:
+    if ml_strength is None:
         model_note = (
-            "This result uses explicit rules and moderator-verified indicators. "
-            "No trained ML model is deployed yet."
+            "This result uses a screening score, not a probability. "
+            "A message without detected warning signs can still be a scam."
         )
     else:
         model_note = (
-            "This result combines explicit rules, moderator-verified indicators, and a trained "
-            "text model. The model can be wrong and cannot verify who sent a message."
+            "This score reflects the strongest warning-rule, community-report, or text-model "
+            "signal. It is not a probability and cannot verify who sent a message."
         )
     if language == "hi":
         model_note = _HINDI_REASON_TRANSLATIONS[model_note]
+    if language == "hi":
+        score_breakdown = [
+            {"label": "चेतावनी नियम", "score": rule_risk, "available": True},
+            {"label": "टेक्स्ट मॉडल", "score": ml_risk, "available": ml_strength is not None},
+            {"label": "समुदाय रिपोर्ट", "score": community_risk or 0, "available": bool(matches)},
+        ]
+    else:
+        score_breakdown = [
+            {"label": "Warning rules", "score": rule_risk, "available": True},
+            {"label": "Text model", "score": ml_risk, "available": ml_strength is not None},
+            {"label": "Community reports", "score": community_risk or 0, "available": bool(matches)},
+        ]
     return {
         "score": score,
         "label": label,
         "reasons": reasons,
         "model_note": model_note,
+        "score_breakdown": score_breakdown,
         "report_kind": _report_kind(normalized),
     }
+
+
+def _model_risk_score(strength):
+    if strength is None:
+        return 0
+    return min(55, max(0, round((strength - 0.5) * 110)))
 
 
 def _is_negated(text, pattern):

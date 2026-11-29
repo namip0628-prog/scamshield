@@ -107,6 +107,7 @@ def _add_missing_columns():
         "scam_report": {
             "reviewed_at": str(DateTime(timezone=True).compile(dialect=db.engine.dialect)),
             "review_note": "VARCHAR(500) NOT NULL DEFAULT ''",
+            "contact_channel": "VARCHAR(24) NOT NULL DEFAULT 'other'",
         },
     }
     inspector = inspect(db.engine)

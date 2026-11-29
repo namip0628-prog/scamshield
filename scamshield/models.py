@@ -60,6 +60,7 @@ class ScamReport(db.Model):
     kind = db.Column(db.String(20), nullable=False)
     value = db.Column(db.String(2000), nullable=False)
     category = db.Column(db.String(60), nullable=False)
+    contact_channel = db.Column(db.String(24), nullable=False, default="other")
     details = db.Column(db.String(500), nullable=False, default="")
     status = db.Column(db.String(20), nullable=False, default="pending", index=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)

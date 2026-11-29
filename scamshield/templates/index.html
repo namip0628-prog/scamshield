@@ -59,6 +59,19 @@
     <h3>{% if language == "hi" %}यह परिणाम क्यों?{% else %}Why this result?{% endif %}</h3>
     <ul>{% for reason in result.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
     <p class="model-note">{% if language == "hi" %}यह 0–100 स्कोर प्रारंभिक संकेत है, संभावना या गारंटी नहीं।{% else %}This 0–100 score is a screening signal, not a probability or a guarantee.{% endif %} {{ result.model_note }}</p>
+    <details class="score-breakdown">
+      <summary>{% if language == "hi" %}स्कोर का विवरण{% else %}Score breakdown{% endif %}</summary>
+      <p>{% if language == "hi" %}ये अलग-अलग संकेत हैं; अंतिम स्कोर सबसे मजबूत संकेत के आधार पर है, प्रतिशत नहीं।{% else %}These are separate signals. The displayed score reflects the strongest signal; it is not a percentage.{% endif %}</p>
+      <ul class="score-components">
+        {% for component in result.score_breakdown %}
+        <li>
+          <div class="score-component-heading"><span>{{ component.label }}</span><strong>{{ component.score }}</strong></div>
+          <progress max="95" value="{{ component.score }}" aria-label="{{ component.label }}: {{ component.score }} screening points"></progress>
+          {% if not component.available %}<small>{% if language == "hi" %}उपलब्ध नहीं{% else %}Not available{% endif %}</small>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
   </div>
   <div class="result-actions">
   {% if result.label == "Scam" %}
@@ -75,6 +88,20 @@
     <input type="hidden" name="category" value="other">
     <button class="button button-secondary" type="submit">{% if language == "hi" %}इस संदेश को समीक्षा के लिए भेजें{% else %}Send this message for review{% endif %}</button>
   </form>
+  <div class="copy-result">
+    <button class="button button-secondary" type="button" id="copy-result-summary">{% if language == "hi" %}जांच का सार कॉपी करें{% else %}Copy assessment summary{% endif %}</button>
+    <p id="copy-result-status" class="copy-result-status" aria-live="polite"></p>
+    <details id="copy-result-details">
+      <summary>{% if language == "hi" %}कॉपी किया जाने वाला सार देखें{% else %}View summary text{% endif %}</summary>
+      <div id="copy-result-text" class="copy-result-text">
+        <p>ScamShield screening result: {{ result.label }}, score {{ result.score }} out of 100.</p>
+        <p>Reasons:</p>
+        <ul>{% for reason in result.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+        <p>This score is not a probability or a guarantee. Verify independently through official channels.</p>
+        <p>The original message is not included in this copied summary.</p>
+      </div>
+    </details>
+  </div>
   </div>
 </section>
 {% endif %}
@@ -101,6 +128,20 @@
       messageInput.focus();
     });
   });
+  const copyButton = document.getElementById("copy-result-summary");
+  if (copyButton) {
+    copyButton.addEventListener("click", async () => {
+      const summary = document.getElementById("copy-result-text").innerText.trim();
+      const status = document.getElementById("copy-result-status");
+      try {
+        await navigator.clipboard.writeText(summary);
+        status.textContent = "{% if language == 'hi' %}सार कॉपी हो गया; मूल संदेश शामिल नहीं है।{% else %}Summary copied; the original message was not included.{% endif %}";
+      } catch (_error) {
+        document.getElementById("copy-result-details").open = true;
+        status.textContent = "{% if language == 'hi' %}कॉपी नहीं हो सका। ऊपर दिख रहे सार को स्वयं चुनकर कॉपी करें।{% else %}Could not access the clipboard. Select and copy the summary shown above.{% endif %}";
+      }
+    });
+  }
   updateCount();
 </script>
 {% endblock %}

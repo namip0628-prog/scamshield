@@ -12,6 +12,12 @@
   <div class="stat-card"><span class="section-kicker">MODERATOR-VERIFIED REPORTS</span><strong>{{ total }}</strong><span>reports in the selected period</span></div>
   <div class="stat-card"><span class="section-kicker">CHECKABLE INDICATORS</span><strong>{{ indicators }}</strong><span>verified messages and identifiers</span></div>
 </section>
+<section class="stats-row comparison-row">
+  <div class="stat-card"><span class="section-kicker">PERIOD COMPARISON</span><strong>{% if comparison_change > 0 %}+{% endif %}{{ comparison_change }}</strong><span>
+    {% if period == "all" %}Recent 30 days compared with the previous 30 days{% else %}Last {{ comparison_days }} days compared with the previous {{ comparison_days }} days{% endif %}
+  </span></div>
+  <div class="stat-card"><span class="section-kicker">REPORT VOLUME</span><strong>{{ comparison_total }} / {{ previous_total }}</strong><span>current comparison window / previous window</span></div>
+</section>
 <section class="chart-card">
   <div class="card-heading">
     <div><span class="section-kicker">REPORTED SCAM TYPES</span><h2>Report categories</h2></div>
@@ -32,6 +38,33 @@
     <div class="empty-state"><span class="empty-mark">↗</span><h3>No verified reports yet</h3><p>Be the first to <a href="{{ url_for('main.report') }}">share a report</a> with the community.</p></div>
   {% endif %}
 </section>
+<section class="chart-card">
+  <div class="card-heading"><div><span class="section-kicker">REPORT ACTIVITY</span><h2>Verified reports over time</h2></div></div>
+  <p class="data-freshness">
+    {% if period == "all" %}Showing the last 30 days.{% else %}Showing the last {{ comparison_days }} days.{% endif %}
+    Days without reports are omitted; counts are submissions, not scam prevalence.
+  </p>
+  {% if trend_labels %}
+    <div class="chart-wrap"><canvas id="activityChart" role="img" aria-label="Verified report counts by date for the selected period"></canvas></div>
+  {% else %}
+    <div class="empty-state"><h3>No verified report activity in this window</h3><p>Try a longer time period or view all-time categories above.</p></div>
+  {% endif %}
+</section>
+<section class="chart-card">
+  <div class="card-heading"><div><span class="section-kicker">PER-CATEGORY COMPARISON</span><h2>Current window vs previous window</h2></div></div>
+  <div class="comparison-table-wrap">
+    <table class="comparison-table">
+      <thead><tr><th scope="col">Category</th><th scope="col">Current</th><th scope="col">Previous</th><th scope="col">Change</th></tr></thead>
+      <tbody>
+      {% for row in category_comparisons %}
+        <tr><th scope="row">{{ row.name }}</th><td>{{ row.current }}</td><td>{{ row.previous }}</td><td>{% if row.change > 0 %}+{% endif %}{{ row.change }}</td></tr>
+      {% else %}
+        <tr><td colspan="4">No verified reports in either comparison window.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% if total %}
 <script>
   const labels = {{ categories|tojson }};
@@ -45,6 +78,34 @@
       scales: {
         x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#e9efed" } },
         y: { grid: { display: false }, ticks: { color: "#35413f" } }
+      }
+    }
+  });
+</script>
+{% endif %}
+{% if trend_labels %}
+<script>
+  const activityLabels = {{ trend_labels|tojson }};
+  const activityValues = {{ trend_counts|tojson }};
+  new Chart(document.getElementById("activityChart"), {
+    type: "line",
+    data: {
+      labels: activityLabels,
+      datasets: [{
+        label: "Verified reports",
+        data: activityValues,
+        borderColor: "#176d5a",
+        backgroundColor: "#43a89033",
+        fill: true,
+        tension: 0.25
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: true } },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: "#35413f" } },
+        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#e9efed" } }
       }
     }
   });

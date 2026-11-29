@@ -22,7 +22,7 @@ def _load_artifact(path):
     if not isinstance(artifact, dict) or artifact.get("format_version") != _MODEL_FORMAT_VERSION:
         raise ValueError(f"Unsupported ScamShield model artifact: {model_path}")
     estimator = artifact.get("estimator")
-    if not callable(getattr(estimator, "predict", None)):
+    if not callable(getattr(estimator, "predict_proba", None)):
         raise ValueError(f"Model artifact has no usable estimator: {model_path}")
     if set(getattr(estimator, "classes_", ())) != {"legitimate", "scam"}:
         raise ValueError(f"Model artifact has unexpected labels: {model_path}")
@@ -34,11 +34,13 @@ def load_artifact():
     return _load_artifact(model_path)
 
 
-def predict_scam(text):
+def predict_scam_strength(text):
     artifact = load_artifact()
     if artifact is None:
         return None
-    prediction = artifact["estimator"].predict([text])[0]
-    if prediction not in {"legitimate", "scam"}:
-        raise ValueError(f"Unexpected ScamShield model prediction: {prediction!r}")
-    return prediction == "scam"
+    estimator = artifact["estimator"]
+    scam_index = list(estimator.classes_).index("scam")
+    strength = float(estimator.predict_proba([text])[0][scam_index])
+    if not 0 <= strength <= 1:
+        raise ValueError(f"Unexpected ScamShield model score: {strength!r}")
+    return strength

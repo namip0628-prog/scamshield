@@ -20,11 +20,15 @@
     <textarea name="value" id="value" maxlength="2000" placeholder="Paste only the suspicious message or identifier. Do not include your OTP, PIN, or account details." required>{{ value }}</textarea>
     <label for="category">Scam type</label>
     <select name="category" id="category" required>
-      {% for value, label in categories.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      {% for value, label in categories.items() %}<option value="{{ value }}" {% if selected_category == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <label for="contact_channel">How did they contact you?</label>
+    <select name="contact_channel" id="contact_channel" required>
+      {% for value, label in contact_channels.items() %}<option value="{{ value }}" {% if contact_channel == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     <label for="details">What happened? <span class="label-optional">(optional)</span></label>
-    <textarea name="details" id="details" maxlength="500" rows="3" placeholder="Share context that could help a moderator verify this report."></textarea>
-    <div class="privacy-note">Please do not include personal financial information, passwords, OTPs, or PINs. Reports may be used to improve community scam checks.</div>
+    <textarea name="details" id="details" maxlength="500" rows="3" placeholder="Add context that helps review: what they asked you to do, when it happened, or what made it suspicious. Do not paste passwords or codes.">{{ details }}</textarea>
+    <div class="privacy-note">Please do not include personal financial information, passwords, OTPs, PINs, full card details, or private account data. Reports are stored for moderator review. Only submit information you have permission to share.</div>
     <button class="button button-primary" type="submit">Submit for review <span aria-hidden="true">→</span></button>
   </form>
 </section>
